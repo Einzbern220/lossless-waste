@@ -1,26 +1,32 @@
-# Lossless Waste · 劣化局
+# Lossless Waste
 
-> **We never destroy anything. We only waste it.**
-> 我们从不破坏任何东西，只负责浪费。
+**We never destroy anything. We only waste it.**
 
-`waste` 是一个「可逆劣化」工具链：把东西搞坏到肉眼可见，但任何一步都能逐字节还原，并且每次操作都留下一张可验证的「浪费收据」。
+`waste` is a toolkit for reversible degradation. It makes a file visibly worse, then hands you back the original byte for byte. Every run leaves a receipt you can check.
 
-| 算子 | 做什么 | 浪费的轴 | 还原靠什么 |
-| --- | --- | --- | --- |
-| `waste rev` | 源码 → 反编译产物的样子：`sub_51fdb`、`arg_1`、`v1`，注释蒸发 | 可读性 | witness 只记被删的字节（重命名映射 + 注释），逐字节还原 |
-| `waste rot` | 图片 → 一次确定性压缩劣化（JPEG 默认质量 30） | 画质 / 存储 | witness 保管原件（base64），所以账本比图还大 |
+Two operators ship in v0.1:
 
-体积膨胀不是这里的卖点——那件事已经有人做了（见[与它们的关系](#与它们的关系)）。我们占的是**可读性、像素，以及可审计的浪费**：产物一定更差，账本一定更大，哈希一定对得上。
+- `waste rev` turns JS/TS source into decompiler-flavoured output: `sub_51fdb`, `arg_1`, `v1`, comments gone. Formatting and behaviour stay. The witness stores only the bytes that were replaced, so `restore` is a text splice, not a re-parse.
+- `waste rot` re-encodes an image at lower quality. That loss is real, so the witness keeps the whole original. The ledger ends up bigger than the bytes it "saved".
 
-想先读一篇完整的项目缘起与设计思路，请看 [INTRODUCTION.md](INTRODUCTION.md)。
+This isn't another reverse-compression joke. [Evihcra](https://github.com/Henglie/Evihcra) already did that, and [AntiZip](https://github.com/azwosile/AntiZip) is already iterating on it. We went for readability and pixels instead, plus a receipt you can verify.
 
-## 60 秒演示
+For the longer story, see [INTRODUCTION.md](INTRODUCTION.md).
+
+## Try it
+
+```bash
+git clone https://github.com/Einzbern220/lossless-waste
+cd lossless-waste
+npm install          # Node >= 20
+npm test             # 14 node:test cases
+npm run demo         # rev, rot, verify, restore
+```
+
+Or call the CLI directly:
 
 ```text
-$ npm install
-$ npm run demo          # 或者手动跑下面的命令
-
-$ waste rev examples/src/login.js
+$ node bin/waste.mjs rev examples/src/login.js
 rev  examples/src/login.js
   -> .waste/examples/src/login.js
   legibility 89 -> 11 (heuristic, v0.1)
@@ -28,18 +34,16 @@ rev  examples/src/login.js
   witness 4.5 KiB (source 723 B)
   receipt f440d5d602f7
 
-$ waste verify
+$ node bin/waste.mjs verify
 ok   25da9a0754ce examples/assets/plate.jpg (rot)
 ok   f440d5d602f7 examples/src/login.js (rev, legibility 89 -> 11)
 2/2 receipts verified
 
-$ waste restore .waste/examples/src/login.js
+$ node bin/waste.mjs restore .waste/examples/src/login.js
 ok restored examples/src/login.js -> .waste/restored/examples/src/login.js (sha256 97e7949d3b39…)
 ```
 
-### 源码劣化前后
-
-原始（`examples/src/login.js`，723 B）：
+### Before
 
 ```js
 // A small, perfectly ordinary login module.
@@ -66,7 +70,7 @@ export default function login(user, password, db) {
 }
 ```
 
-`waste rev` 之后（`examples/src/login.js` → `.waste/examples/src/login.js`，488 B）：
+### After
 
 ```js
 import { createHash as v1 } from "node:crypto";
@@ -89,12 +93,12 @@ export default function sub_51fdb(arg_4, arg_5, arg_6) {
 }
 ```
 
-注意命名导出 `verifyPassword` 没有改（对外 API，不能改名）；`export default` 的函数被改名；导入写成 `createHash as v1`；解构简写写成 `passwordHash: v3`。语义不变，`waste restore` 还原出的文件与原件 **sha256 完全一致**（`97e7949d3b39…`）。
+`verifyPassword` keeps its name because it's a named export. The default export doesn't have to. Imports become `createHash as v1`, shorthand destructuring becomes `passwordHash: v3`. Values behave the same, and the restored file has the same sha256 as the original (`97e7949d3b39…`).
 
-### 图片劣化
+The image side:
 
 ```text
-$ waste rot examples/assets/plate.jpg --quality 30
+$ node bin/waste.mjs rot examples/assets/plate.jpg --quality 30
 rot  examples/assets/plate.jpg
   -> .waste/examples/assets/plate.jpg
   20.4 KiB -> 4.1 KiB at quality 30
@@ -102,86 +106,72 @@ rot  examples/assets/plate.jpg
   receipt 25da9a0754ce
 ```
 
-省下的 16 KiB 体积，被 27.7 KiB 的账本连本带利收走，还搭上了画质。这就是「净浪费」。还原后哈希与原件一致。
+16 KiB saved, 27.7 KiB spent remembering what it looked like. That's the whole idea.
 
-## 安装
+## Commands
 
-```bash
-git clone <this-repo> && cd lossless-waste
-npm install                  # Node >= 20
-node bin/waste.mjs help      # 或 npm link 后直接用 waste
-npm test                     # node --test，14 项
-npm run demo                 # 跑一遍完整流程
-```
-
-包尚未发布到 npm；`package.json` 里 `private: true`，发布前记得改。
-
-## 命令
-
-| 命令 | 说明 |
+| Command | What it does |
 | --- | --- |
-| `waste rev <paths...>` | 劣化源码（文件或目录递归），默认输出到 `.waste/<原相对路径>` |
-| `waste rot <images...>` | 单次劣化图片（`.jpg/.jpeg/.png/.webp`），`--quality 1..100`（默认 30） |
-| `waste restore <degraded...>` | 从同目录 `.waste.json` 还原；默认写到 `.waste/restored/<source>`；`--out` 可指定文件/目录 |
-| `waste verify [--out ROOT]` | 校验所有收据：产物/账本哈希 + 逐字节还原比对 |
-| `waste receipts [--json]` | 列出收据 |
-| `waste help` / `waste version` | — |
+| `waste rev <paths...>` | Degrade source trees. Output goes to `.waste/<source path>`. |
+| `waste rot <images...>` | One-pass image decay for `.jpg/.jpeg/.png/.webp`. `--quality 1..100`, default 30. |
+| `waste restore <degraded...>` | Restore from the `.waste.json` next to the degraded file. Defaults to `.waste/restored/<source>`. |
+| `waste verify [--out ROOT]` | Re-hash everything and replay every restore. |
+| `waste receipts [--json]` | List receipts. |
+| `waste help` / `waste version` | The usual. |
 
-通用选项：`-o, --out <dir>`（输出根，默认 `.waste`）、`--quiet`。同一 `source` 重新劣化时，旧收据会移入 `.waste/receipts/archive/`，避免污染 `verify`。
+`-o, --out <dir>` changes the output root (default `.waste`), `--quiet` shuts up. If you run an operator again on the same source, the previous receipt moves to `.waste/receipts/archive/` so `verify` doesn't trip over it.
 
-### 文件布局
+### On disk
 
 ```text
 .waste/
-  <source path>               劣化产物（原件永远不动）
-  <source path>.waste.json    witness：还原账本
-  receipts/<id>.json          浪费收据
-  receipts/archive/           被新收据取代的历史收据
-  restored/<source path>      默认还原落点
+  <source path>                     degraded copy (original untouched)
+  <source path>.waste.json          witness: enough to restore
+  receipts/<id>.json                waste receipt
+  receipts/archive/                 superseded receipts
+  restored/<source path>            default restore target
 ```
 
-## 四条款契约（摘要）
+## The deal
 
-完整版：[spec/contract.md](spec/contract.md)。
+Four rules. Full text in [spec/contract.md](spec/contract.md).
 
-1. **可逆**：`restore(D(x)) == x`，逐字节；工具在写文件之前先自检，失败就不写。
-2. **净浪费**：产物 + 账本 + 收据的总占用严格更差，且所声明的轴（可读性/画质）严格下降；不提供隐性“有用”收益。度量确定、可复现，公式写死在 spec 里。
-3. **不破坏**：原件不动；产物写到独立目录；`restore` 默认不覆盖任何东西；不执行被处理文件；不做 zip-bomb 式产物。
-4. **可组合**（规划中）：witness 自己也能被劣化，形成套娃账本——“藏得越深、账越大”。
+1. **It reverses.** `restore(degrade(x)) == x`, byte for byte. The tool checks this in memory before writing anything. If the check fails, nothing is written.
+2. **It's a net loss.** Output, witness and receipt together are strictly worse than the input on the axis the operator claims. Witnesses count. No hidden upside.
+3. **It doesn't touch your files.** Inputs are never modified. Output lands under a separate root. Restore refuses to overwrite unless you pass `--out`, and refuses to restore if the degraded file no longer matches its receipt.
+4. **Operators compose** (not yet). A witness is just another artifact. Degrade it and you get a bigger witness. The more layers you add, the more you owe.
 
-收据格式与验证链：[spec/receipt.md](spec/receipt.md)。
-算子细节：[rev](spec/operators/rev.md) · [rot](spec/operators/rot.md)。
+Receipt fields and the verification chain are in [spec/receipt.md](spec/receipt.md). Operator details: [rev](spec/operators/rev.md), [rot](spec/operators/rot.md).
 
-## 当前实现的边界（v0.1）
+## What's not done yet
 
-- `rev` 支持 `.js/.mjs/.cjs/.jsx/.ts/.tsx`；只做重命名 + 去注释（L1），**不做**控制流平坦化，所以暂时没有 `goto LABEL_12` / 状态机；那是 L2（roadmap）。
-- 以下绑定不重命名（witness 的 `notes` 会报数量）：命名导出、非模块脚本的顶层绑定、被 JSX 引用的绑定、TS 类型名/类型参数；出现直接 `eval()` 或 `with` 时整文件跳过重命名。
-- 会变化的元信息：`Function.name` 与栈帧里的函数名（值层面的行为不变，见测试里的差分导入断言）。
-- Legibility Index 是确定性的**启发式**，不是严肃的代码质量指标；公式见 `src/core/legibility.mjs` 与 `spec/operators/rev.md`。
-- `rot` 是单次劣化，不会累计代次；也不会自动 `git checkout` 历史版本。
-- 只处理 UTF-8 文本；`rev` 对二进制文件会跳过。所有路径必须位于当前工作目录内。
+- `rev` is L1: rename and strip comments. No `goto LABEL_12`, no state machine. That's L2.
+- TypeScript type names stay readable (only value bindings get renamed). Named exports, script globals, JSX-referenced bindings and files with direct `eval()`/`with` are skipped. The witness `notes` tells you how many and why.
+- `Function.name` and stack frames change. Value-level behaviour doesn't (there's a differential import test).
+- The Legibility Index is a deterministic heuristic, not a real code-quality metric. Formula is in `src/core/legibility.mjs` and the rev spec.
+- `rot` is single-pass. No generation counter, no `git checkout` of old versions.
+- `rev` only handles UTF-8 text. Paths have to be inside the working directory.
 
-## 与它们的关系
+## Related work
 
-- **反向压缩（让文件变大）**：这个轴已经有人做了——[Evihcra](https://github.com/Henglie/Evihcra)（不填垃圾字节、靠编码模板低效，默认 300%，7z 可正常解压）以及衍生项目 [AntiZip](https://github.com/azwosile/AntiZip)。我们不复刻，也暂不做体积算子；“体积”只是在路线图里预留的一个可插拔后端位。
-- **混淆器**：目标是安全/防逆向，且不可逆；`waste rev` 目标是反编译美学，**必须可逆**、必须出收据、不提供任何保护。
-- **格式化器**：让代码更可读；`waste rev` 做反方向，且诚实报告“变丑了多少”。
-- **压缩语料库**：[Squishy](https://github.com/JackDanger/squishy-corpus) 是正向 codec 的标准语料；反方向的标准/基准（WasteBench）仍是空位，见 roadmap。
-- **无用项目清单**（如 [awesome-useless](https://github.com/RockLeeLegacy/awesome-useless)）：策展；我们交付可运行的工具、契约、测试和收据。
-- **愚人节 RFC**：文档玩笑；这里每条规范都配了实现与 `node --test` 校验。
+- Reverse compression: [Evihcra](https://github.com/Henglie/Evihcra) (bigger archives, no junk padding, 7z-compatible) and [AntiZip](https://github.com/azwosile/AntiZip). Different axis, and they got there first.
+- Obfuscators: they optimize for protection and don't promise reversibility. `rev` optimizes for looking decompiled and *must* be reversible. It protects nothing.
+- Formatters: make code more readable. `rev` goes the other way and reports how much uglier it got.
+- [Squishy](https://github.com/JackDanger/squishy-corpus): a corpus for real compressors. A benchmark for deliberately bad ones (WasteBench) doesn't exist yet.
+- [awesome-useless](https://github.com/RockLeeLegacy/awesome-useless): a curated list. This is a runnable tool with a spec and tests.
+- April Fools' RFCs: the docs are the joke. Here every spec has an implementation and `node --test` cases behind it.
 
-## 路线图
+## Roadmap
 
-- `rev` **L2**：控制流平坦化（`while (true) switch (state)`，支持 `break/continue/return/try`）、格式化规范化、`--level`。
-- `rot` **复利**：`--in-place` + 代次计数 + 以 git 历史作 witness，每次提交退休一点画质；记录 SSIM 曲线。
-- **witness 套娃**：`waste rev` 支持 `.json`，把账本本身再劣化一层（C4）。
-- **WasteBench**：反向基准——负压缩率、浪费的 CPU 秒、可逆性硬门槛、浪费徽章。
-- `waste bloat`：把 Evihcra 之类既有反向压缩器接成插件，验证框架确实能容纳体积轴（注明来源）。
-- TypeScript 类型名重命名（需要更完整的 TS scope 处理与编译级校验）。
+- `rev` L2: control-flow flattening (`while (true) switch (state)`), formatting normalization, `--level`.
+- `rot` compounding: `--in-place`, generation counter, git history as the witness, SSIM per generation.
+- Witness recursion: let `rev` eat `.json` and degrade the ledger itself.
+- WasteBench: negative compression ratios, wasted CPU seconds, reversibility as a hard gate.
+- `waste bloat`: plug an existing reverse compressor in as a backend, with credit.
 
-## 贡献
+## Contributing
 
-欢迎提交新的劣化算子，但必须满足四条契约、带规范 + 测试，并保证默认不破坏任何原件。不要提交不可逆的、会把 `verify` 变绿的“优化”。Issue / PR 标题里请带上你的浪费轴。
+New operators are welcome if they meet the contract, ship a spec and tests, and don't modify inputs by default. Please don't submit "optimizations" that make `verify` pass by cheating. Put your waste axis in the issue title.
 
 ## License
 

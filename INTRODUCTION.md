@@ -1,57 +1,54 @@
-# 介绍：Lossless Waste（劣化局）
+# Introduction
 
-> **We never destroy anything. We only waste it.**
-> 我们从不破坏任何东西，只负责浪费。
+**We never destroy anything. We only waste it.**
 
-`waste` 是一个把「无用」做成可验证工程的小工具链：用可逆的方式把东西变差，并且每次劣化都留下可校验的收据。它不压缩文件、不保护代码、也不删除任何东西——它只负责把浪费做得很认真。
+`waste` is a small toolkit that makes things worse on purpose and can always put them back. Reversible degradation, with a receipt for every run. It doesn't compress anything, it doesn't protect anything, and it won't delete your files. The only thing it's serious about is waste.
 
-## 为什么做这个
+## Why this exists
 
-「吃屎科技」的经典例子是**反向压缩**：让压缩包比原文件还大，却还能正常解压。这个点子很好，但到 2026 年 11 月已经被 [Evihcra](https://github.com/Henglie/Evihcra) 做掉，而且出现了衍生项目 [AntiZip](https://github.com/azwosile/AntiZip) 继续在体积轴上内卷。再做一个“增肥率 500%”的压缩器，只会被叫作复刻。
+The classic useless-tech bit is reverse compression: an archiver whose output is bigger than its input, yet still extracts cleanly. Good bit. But [Evihcra](https://github.com/Henglie/Evihcra) already shipped it in November 2026, and [AntiZip](https://github.com/azwosile/AntiZip) is already adding more tricks to the same axis. Another "compression" that inflates files would just look like a copy.
 
-我们想换个方向：**不卷体积，卷契约。**
+So we changed the axis. Not volume. Contract.
 
-绝大多数“无用科技”是一次性的玩笑：看一眼，笑一下，然后没有然后。缺失的东西是一种可以被检验的无用性——它是否真的可逆？是否真的没有暗中帮忙？浪费了多少，谁来证明？如果把这些问题答清楚，无聊的玩笑就变成了一件小而完整的东西。
+Most useless tech is a one-liner. You laugh, you close the tab. Nothing to check afterwards. Is it really reversible? Is it really useless? How much did it waste, and who can prove it? If those questions have answers, the one-liner becomes a small complete thing. That's the bet here.
 
-于是有了 Lossless Waste：
+Three answers:
 
-- **可逆劣化**：把结果搞坏，但保证能逐字节还原；
-- **净浪费**：产物、账本、收据加起来，总账严格为正（更差）；
-- **浪费收据**：每次操作都有哈希、度量与契约自检结果，可以重放验证。
+- **Reversible degradation.** Make the result obviously worse, guarantee byte-exact restoration.
+- **Net waste.** Output plus witness plus receipt must come out strictly worse on the axis the operator claims.
+- **Waste receipts.** Every run records hashes, metrics and a contract check that can be replayed.
 
-信息守恒是这个项目里最黑色幽默的部分：你丢掉的可读性、画质，都得在账本里记回来。账本不会让东西变好，它只是让“浪费”这件事变得无可抵赖。
+The funny part is that information doesn't go away. Whatever readability or fidelity you throw out comes back as ledger entries. The ledger doesn't make anything better. It just makes the waste impossible to deny.
 
-## 它是什么
+## What it does
 
-目前有两个算子：
+Two operators.
 
-### 1. `waste rev`：把源码变成反编译产物
+### `waste rev`
 
-重命名所有能重命名的绑定（`v1`、`arg_1`、`sub_51fdb`），注释蒸发，格式与语义不动。命名导出、脚本全局等我行我素地保留，witness 会把跳过原因记在 `notes` 里。witness 只保存被替换掉的原文，所以还原不需要重新解析——直接按编辑表拼回去，逐字节一致。
+Renames every binding it can (`v1`, `arg_1`, `sub_51fdb`), strips comments, leaves formatting and semantics alone. Named exports and script globals stay readable on purpose; the witness records what was skipped in `notes`. The witness only holds the replaced bytes, so restoring is a splice of the edit table, not a re-parse.
 
 ```js
-// 之前
+// before
 export default function login(user, password, db) {
-  const { passwordHash, salt } = db.get(user);   // Look up the user first, then verify.
+  const { passwordHash, salt } = db.get(user);   // look the user up first
   ...
 }
 
-// 之后
+// after
 export default function sub_51fdb(arg_4, arg_5, arg_6) {
   const { passwordHash: v3, salt: v4 } = arg_6.get(arg_4);
   ...
 }
 ```
 
-### 2. `waste rot`：让图片烂一次
+### `waste rot`
 
-按给定 quality 重新编码（默认 30），画质下降、体积变小。witness 保管原件（base64），因此账本比图片还大——省下的字节被账本连本带利收走。这是对 C2「净浪费」最直白的演示。
+Re-encodes an image at a lower quality (default 30). Quality drops, size drops. Since the loss is real, the witness keeps the whole original as base64. The ledger is bigger than the image it saved, which makes it the bluntest possible demonstration of rule 2.
 
-### 收据与验证
+### Receipts
 
-每次操作输出一张 `.waste/receipts/<id>.json`：输入、产物、witness 的 sha256、大小、度量（如可读性指数 89 → 11）、契约自检结果。`waste verify` 会重算所有哈希，并把产物按 witness 还原后与原件哈希比对。任何一方被改过都会 FAIL。
-
-验证链：
+Each run writes `.waste/receipts/<id>.json` with hashes and sizes for input, output and witness, a metric or two (legibility, for example: 89 → 11), and the result of the contract self-check. `waste verify` re-hashes everything and replays every restore. Change any file in the chain and it fails.
 
 ```
 receipt.result.sha256  == sha256(degraded)
@@ -59,22 +56,22 @@ receipt.witness.sha256 == sha256(witness)
 receipt.source.sha256  == sha256(restore(degraded, witness))
 ```
 
-## 为什么不是别的东西
+## What it isn't
 
-- **不是压缩器**：体积轴已经有人做了，我们不重造。体积只作为路线图里的一个可插拔后端位。
-- **不是混淆器**：混淆器为目标服务（防逆向），不可逆且不提供证明；`rev` 是为了美学，必须可逆、必须出收据，不提供任何安全价值。
-- **不是破坏性恶作剧**：原件永不被修改；`restore` 默认写到 `.waste/restored/`，不覆盖任何文件；不做 zip-bomb 式产物。
-- **不是基准（目前）**：反向基准 WasteBench 在路线图里，等有了更多算子再办。
-- **不是愚人节 RFC**：每条规范都配了实现和 `node --test` 用例（当前 14 项全过）。
+- **Not a compressor.** The size axis is taken. Volume is a pluggable backend slot at best.
+- **Not an obfuscator.** Obfuscators aim at protection and aren't reversible. `rev` aims at a look and must be reversible, with receipts and zero security value.
+- **Not a prank.** Inputs are never modified. Restore goes to `.waste/restored/` by default. No zip-bomb payloads.
+- **Not a benchmark.** WasteBench is on the roadmap, waiting for more operators.
+- **Not an April Fools' RFC.** Every spec has an implementation and 14 passing `node --test` cases behind it.
 
-## 怎么玩
+## Running it
 
 ```bash
 git clone https://github.com/Einzbern220/lossless-waste
 cd lossless-waste
 npm install                 # Node >= 20
-npm test                    # 14 项：可逆性、语义等价、CLI、篡改检测
-npm run demo                # rev → rot → verify → restore 全流程
+npm test                    # reversibility, semantics, CLI, tamper checks
+npm run demo                # rev -> rot -> verify -> restore
 
 node bin/waste.mjs rev examples/src/login.js
 node bin/waste.mjs rot examples/assets/plate.jpg --quality 30
@@ -82,32 +79,26 @@ node bin/waste.mjs verify
 node bin/waste.mjs restore .waste/examples/src/login.js
 ```
 
-详细命令、文件布局与当前边界见 [README.md](README.md)；契约见 [spec/contract.md](spec/contract.md)；算子细节见 [spec/operators/rev.md](spec/operators/rev.md) 与 [spec/operators/rot.md](spec/operators/rot.md)。
+Commands and file layout live in [README.md](README.md). The contract is [spec/contract.md](spec/contract.md); operator details are in [rev.md](spec/operators/rev.md) and [rot.md](spec/operators/rot.md).
 
-## 现在到哪一步
+## Where it stands
 
-v0.1，可运行、可验证，但远没有“像 IDA”：
+v0.1 runs and verifies, but it doesn't look like IDA yet:
 
-- `rev` 还是 L1（重命名 + 去注释），没有 `goto LABEL_12`、没有状态机；
-- TypeScript 类型名暂不改名；命名导出、JSX 绑定等保守跳过；
-- `rot` 只做单次劣化，不会累计代次，也不从 git 历史取 witness。
+- `rev` is L1. No `goto LABEL_12`, no state machine.
+- TypeScript type names are left alone. Named exports, JSX bindings and some edge cases are skipped on purpose.
+- `rot` is one pass. No generation counter, no git-history witness.
 
-接下来想做的（roughly in order）：
+Next, roughly in order:
 
-1. `rev` L2：控制流平坦化（`while (true) switch (state)`）与格式化规范化；
-2. `rot` 复利劣化：`--in-place` + 代次计数 + 以 git 历史为 witness，每次提交退休一点画质；
-3. witness 套娃：把账本本身再劣化一层（C4）；
-4. WasteBench：给故意变坏的算法办反向基准与排行榜；
-5. `waste bloat`：接入 Evihcra 等既有反向压缩器作为可插拔后端。
+1. `rev` L2: control-flow flattening and formatting normalization.
+2. `rot` compounding: `--in-place`, generation counter, git history as witness.
+3. Witness recursion: degrade the ledger itself.
+4. WasteBench: a benchmark and leaderboard for deliberately bad algorithms.
+5. `waste bloat`: accept Evihcra-style reverse compressors as backends.
 
-## 最后
+## One more thing
 
-无用科技通常被当作玩笑；这个项目想把它当工程来做：定义契约、写测试、留收据、承认边界。它没有解决任何真实问题，但每一个“没有解决”都留了证据。
+Useless tech usually gets treated as a joke. This project treats it as engineering: rules, tests, receipts, honest limits. It solves no real problem. But every non-solution has evidence attached.
 
-如果你也有一个想把东西变差的想法——欢迎带着你的浪费轴来提 issue。但先说好：**必须可逆。**
-
----
-
-### Abstract (EN)
-
-**Lossless Waste** is a reversible-degradation toolkit. Every operator makes an artifact measurably worse while guaranteeing byte-exact restoration; every run leaves a hash-pinned receipt so the waste can be audited. It is not compression, not obfuscation, and not a destructive prank. Two operators ship today: `waste rev` turns source code into decompiler-flavoured output (comments gone, bindings renamed to `v1` / `arg_1` / `sub_51fdb`, formatting preserved) with a witness containing only the replaced bytes; `waste rot` degrades images in one deterministic pass while keeping the forensic original in the witness. `waste verify` replays the restore and checks every hash. Node ≥ 20, MIT.
+If you have an idea for making something worse, open an issue. Bring your waste axis. Just know the rule: **it has to reverse.**
