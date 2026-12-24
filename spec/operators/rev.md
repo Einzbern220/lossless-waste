@@ -8,7 +8,7 @@
 
 1. **注释**
    - 行注释：整段删除（保留换行）。
-   - 块注释：替换为一个空格（避免 `a/*x*/b` 粘连成 `ab`）。
+   - 块注释：单行块注释替换为一个空格（避免 `a/*x*/b` 粘连成 `ab`）；包含换行的多行块注释替换为换行符 `\n`（遵循 JS ASI 语义，避免 `return /*\n*/ 42` 语义改变）。
 2. **标识符重命名**（scope-aware，只改真正绑定到同一 binding 的出现位置；自由变量、属性名、标签、保留字不动）
    - 函数声明/函数表达式名 → `sub_<hex5>`（`sha256(filename:name:start)` 前 5 位）
    - 类声明/类表达式名 → `cls_<hex5>`
@@ -23,19 +23,19 @@
 4. **保守跳过**
    - 出现直接 `eval()` 或 `with` 的文件：跳过所有重命名（仍去注释，witness 里记 note）。
    - 被 JSX 引用的绑定：跳过（JSX 名不是普通 Identifier，避免改坏）。
-   - TS 的类型名（`type`/`interface`/类型参数）暂不改名；值绑定照常改。注意：类型名保持可读会拉高 L.I.，这是当前版本的已知现象。
+   - TS 的类型名（`type`/`interface`/类型参数）暂不改名；同时作为 TS 类型引用（`TSTypeReference`，如 `class User` 用于 `u: User`）或 `TSTypeQuery`（`typeof config`）的值绑定也保守跳过并在 `notes` 记录，避免破坏 TS 类型检查。
 
 ## 可逆性
 
-witness 只保存**被替换掉的原文**与产物中的输出区间：
+witness 只保存**被替换掉的原文**与产物中的输出区间（并附带 `kind`/`original`/`mangled` 元信息用于局部揭晓与教学检查）：
 
 ```json
 {
   "operator": "rev",
   "bom": false,
   "edits": [
-    { "outStart": 0, "outEnd": 0, "inText": "// top comment\n", "outText": "", "why": "comment" },
-    { "outStart": 14, "outEnd": 16, "inText": "createHash", "outText": "v1", "why": "rename" }
+    { "outStart": 0, "outEnd": 0, "inText": "// top comment\n", "outText": "", "why": "comment", "kind": "comment" },
+    { "outStart": 14, "outEnd": 16, "inText": "createHash", "outText": "v1", "why": "rename", "kind": "import", "original": "createHash", "mangled": "v1" }
   ],
   "stats": { "renamedBindings": 12, "renameOps": 25, "commentsRemoved": 4 },
   "notes": ["renames skipped (1): named export (API preserved)"]

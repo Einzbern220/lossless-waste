@@ -5,42 +5,65 @@
 
 export function applyEdits(input, edits) {
   const sorted = [...edits].sort((a, b) => a.inStart - b.inStart);
-  let out = "";
+  const parts = [];
   let cursor = 0;
+  let outLen = 0;
   const applied = [];
   for (const e of sorted) {
     if (e.inStart < cursor) {
       throw new Error("internal: overlapping edits");
     }
-    out += input.slice(cursor, e.inStart);
-    const outStart = out.length;
-    out += e.outText;
-    const outEnd = out.length;
+    const unchanged = input.slice(cursor, e.inStart);
+    parts.push(unchanged);
+    outLen += unchanged.length;
+    const outStart = outLen;
+    parts.push(e.outText);
+    outLen += e.outText.length;
+    const outEnd = outLen;
     cursor = e.inEnd;
-    applied.push({
+    const rec = {
       outStart,
       outEnd,
       inText: input.slice(e.inStart, e.inEnd),
       outText: e.outText,
       why: e.why,
-    });
+    };
+    if (e.kind !== undefined) rec.kind = e.kind;
+    if (e.original !== undefined) rec.original = e.original;
+    if (e.mangled !== undefined) rec.mangled = e.mangled;
+    applied.push(rec);
   }
-  out += input.slice(cursor);
-  return { text: out, edits: applied };
+  parts.push(input.slice(cursor));
+  return { text: parts.join(""), edits: applied };
 }
 
-export function restoreFromEdits(output, edits) {
+export function restorePartialFromEdits(output, edits, shouldRestore = () => true) {
   const sorted = [...edits].sort((a, b) => a.outStart - b.outStart);
-  let res = "";
+  const parts = [];
   let cursor = 0;
   for (const e of sorted) {
     if (e.outStart < cursor) {
       throw new Error("witness: overlapping edits, cannot restore");
     }
-    res += output.slice(cursor, e.outStart);
-    res += e.inText;
+    if (e.outStart < 0 || e.outEnd < e.outStart || e.outEnd > output.length) {
+      throw new Error("witness: edit range out of bounds");
+    }
+    if (typeof e.outText === "string") {
+      const actual = output.slice(e.outStart, e.outEnd);
+      if (actual !== e.outText) {
+        throw new Error(
+          `witness: output mismatch at [${e.outStart}, ${e.outEnd}) (file may be tampered)`
+        );
+      }
+    }
+    parts.push(output.slice(cursor, e.outStart));
+    parts.push(shouldRestore(e) ? e.inText : output.slice(e.outStart, e.outEnd));
     cursor = e.outEnd;
   }
-  res += output.slice(cursor);
-  return res;
+  parts.push(output.slice(cursor));
+  return parts.join("");
+}
+
+export function restoreFromEdits(output, edits) {
+  return restorePartialFromEdits(output, edits, () => true);
 }

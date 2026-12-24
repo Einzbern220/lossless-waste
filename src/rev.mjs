@@ -1,7 +1,7 @@
 import { parse } from "@babel/parser";
 import traverse from "@babel/traverse";
 import { sha256 } from "./core/hash.mjs";
-import { applyEdits, restoreFromEdits } from "./core/edits.mjs";
+import { applyEdits, restoreFromEdits, restorePartialFromEdits } from "./core/edits.mjs";
 
 export const REV_EXTENSIONS = [".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx"];
 
@@ -89,13 +89,17 @@ function replacementFor(p, newName) {
       return { outText: `${node.name} as ${newName}`, why: "rename-import" };
     }
   }
-  if (parent?.isExportSpecifier?.() && parent.node.local === node) {
-    const exported = parent.node.exported;
-    if (exported && exported.type === "Identifier" && exported.start === node.start) {
-      return { outText: `${newName} as ${node.name}`, why: "rename-export" };
-    }
-  }
   return { outText: newName, why: "rename" };
+}
+
+function leftmostIdentifierName(node) {
+  let cur = node;
+  while (cur) {
+    if (cur.type === "Identifier") return cur.name;
+    if (cur.type === "TSQualifiedName") cur = cur.left;
+    else return null;
+  }
+  return null;
 }
 
 // The rev operator: keeps every byte it does not delete. Comments are stripped
@@ -111,6 +115,7 @@ export function revSource(source, filename = "input.js") {
   const avoid = new Set();
   const occurrences = new Map();
   const jsxBindings = new Set();
+  const tsTypeBindings = new Set();
   const seenNodes = new Set();
   let programScope = null;
   let directEval = false;
@@ -135,6 +140,18 @@ export function revSource(source, filename = "input.js") {
       const binding = p.scope.getBinding(p.node.name);
       if (binding) jsxBindings.add(binding);
     },
+    TSTypeReference(p) {
+      const name = leftmostIdentifierName(p.node.typeName);
+      if (!name) return;
+      const binding = p.scope.getBinding(name);
+      if (binding) tsTypeBindings.add(binding);
+    },
+    TSTypeQuery(p) {
+      const name = leftmostIdentifierName(p.node.exprName);
+      if (!name) return;
+      const binding = p.scope.getBinding(name);
+      if (binding) tsTypeBindings.add(binding);
+    },
     CallExpression(p) {
       if (
         p.node.callee.type === "Identifier" &&
@@ -149,17 +166,26 @@ export function revSource(source, filename = "input.js") {
   });
 
   const edits = [];
+  const seenSpans = new Set();
   const notes = [];
 
-  // Strip comments. A block comment becomes one space so that adjacent
-  // tokens never fuse together; a line comment simply disappears.
+  // Strip comments. A single-line block comment becomes one space so that
+  // adjacent tokens never fuse together; a multiline block comment becomes a
+  // newline to preserve JS Automatic Semicolon Insertion (ASI); a line comment
+  // simply disappears.
   for (const comment of ast.comments ?? []) {
+    const raw = text.slice(comment.start, comment.end);
+    const hasNewline = /[\r\n\u2028\u2029]/.test(raw);
+    const outText =
+      comment.type === "CommentBlock" ? (hasNewline ? "\n" : " ") : "";
     edits.push({
       inStart: comment.start,
       inEnd: comment.end,
-      outText: comment.type === "CommentBlock" ? " " : "",
+      outText,
       why: "comment",
+      kind: "comment",
     });
+    seenSpans.add(`${comment.start}:${comment.end}`);
   }
 
   const skipRenames = directEval || hasWith;
@@ -213,6 +239,10 @@ export function revSource(source, filename = "input.js") {
       skipped.push({ name: original, reason: "referenced in JSX" });
       continue;
     }
+    if (tsTypeBindings.has(binding)) {
+      skipped.push({ name: original, reason: "referenced in TS type" });
+      continue;
+    }
     if (isNamedExported(binding)) {
       skipped.push({ name: original, reason: "named export (API preserved)" });
       continue;
@@ -224,26 +254,39 @@ export function revSource(source, filename = "input.js") {
 
     const bindingPath = binding.path;
     let newName;
+    let kind;
     if (bindingPath?.isFunctionDeclaration?.() || bindingPath?.isFunctionExpression?.()) {
       newName = freshAddress("sub", `${original}:${binding.identifier?.start ?? 0}`);
+      kind = "function";
     } else if (bindingPath?.isClassDeclaration?.() || bindingPath?.isClassExpression?.()) {
       newName = freshAddress("cls", `${original}:${binding.identifier?.start ?? 0}`);
+      kind = "class";
     } else if (binding.kind === "param") {
       newName = freshArg();
+      kind = "param";
+    } else if (binding.kind === "module") {
+      newName = freshVar();
+      kind = "import";
     } else {
       newName = freshVar();
+      kind = "var";
     }
 
     for (const occ of occs) {
-      if (edits.some((e) => e.inStart === occ.node.start && e.inEnd === occ.node.end)) {
+      const spanKey = `${occ.node.start}:${occ.node.end}`;
+      if (seenSpans.has(spanKey)) {
         continue;
       }
+      seenSpans.add(spanKey);
       const rep = replacementFor(occ.path, newName);
       edits.push({
         inStart: occ.node.start,
         inEnd: occ.node.end,
         outText: rep.outText,
         why: rep.why,
+        kind,
+        original,
+        mangled: newName,
       });
       renameOps++;
     }
@@ -287,7 +330,7 @@ export function revSource(source, filename = "input.js") {
   };
 }
 
-export function restoreRevision(outputText, witness) {
+export function restoreRevisionPartial(outputText, witness, shouldRestore = () => true) {
   let t = outputText;
   let bom = false;
   if (witness.bom) {
@@ -297,5 +340,9 @@ export function restoreRevision(outputText, witness) {
     t = t.slice(1);
     bom = true;
   }
-  return (bom ? "\uFEFF" : "") + restoreFromEdits(t, witness.edits);
+  return (bom ? "\uFEFF" : "") + restorePartialFromEdits(t, witness.edits, shouldRestore);
+}
+
+export function restoreRevision(outputText, witness) {
+  return restoreRevisionPartial(outputText, witness, () => true);
 }
