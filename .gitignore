@@ -1,5 +1,6 @@
 node_modules/
 .waste/
+.waste-teach/
 *.waste.json
 *.log
 .DS_Store

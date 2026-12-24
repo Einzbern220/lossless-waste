@@ -5,6 +5,14 @@ import { legibility } from "./core/legibility.mjs";
 import { rotBuffer, restoreRot, ROT_EXTENSIONS } from "./rot.mjs";
 import { walkInputs, ensureDir, readJson, writeJson } from "./core/fs.mjs";
 import { sha256, shortHash } from "./core/hash.mjs";
+import {
+  groupRevealSteps,
+  revealRevision,
+  analyzeStudentSubmission,
+  packTeachingBundle,
+  REVEAL_CATEGORIES,
+} from "./teach.mjs";
+import { generateClassroomHtml } from "./teach-page.mjs";
 
 const VERSION = "0.1.0";
 
@@ -14,25 +22,55 @@ Usage:
   waste rev <paths...>        Make source code look decompiled. Comments die, names become
                               sub_4f2a1 / v1 / arg_1. Reversible; witness stored alongside.
   waste restore <paths...>    Restore degraded files from their witness (.waste.json).
+  waste reveal <degraded>     Partially reveal a rev-degraded file (by category, step, or symbol).
   waste rot <images...>       Make images visibly worse (one pass). Witness keeps the original.
   waste verify                Re-check every receipt: hashes + byte-exact restore.
   waste receipts [--json]     List waste receipts.
+  waste teach <subcommand>    Classroom tools: pack, check, page.
   waste version | help
 
+Teaching subcommands:
+  waste teach pack <paths...> [-o <dir>]
+                              Build student/ (no spoilers) + teacher/ (key, receipts, classroom.html).
+  waste teach check <file> [--bundle <dir> | --original <f> --witness <w>] [--json]
+                              Statically evaluate a student's refactored file (never executes code).
+  waste teach page <paths...> [-o <html-file>]
+                              Generate a single-file offline interactive classroom lab HTML page.
+
 Options:
-  -o, --out <dir>             Output root for rev/rot (default: .waste)
-                              For restore: destination file or directory.
-  --quality <n>               rot only: 1..100 (default 30)
-  --json                      receipts only: machine-readable output
+  -o, --out <dir|file>        Output root for rev/rot/teach pack (default: .waste / .waste-teach)
+                              For restore/reveal/teach page: destination file or directory.
+  --quality <n>               rot only: integer 1..100 (default 30)
+  --only <cats>               reveal only: comma list of ${REVEAL_CATEGORIES.join(",")}
+  --step <n>                  reveal only: reveal first n ordered groups
+  --symbols <names>           reveal only: comma list of mangled names (e.g. sub_51fdb,v1)
+  --list                      reveal only: list reveal steps (add --show-answers for originals)
+  --bundle <dir>              teach check: auto-resolve reference files from a teach pack bundle
+  --original <file>           teach check: reference original file
+  --degraded <file>           teach check: reference degraded file
+  --witness <file>            teach check: reference .waste.json witness
+  --json                      receipts / teach check: machine-readable output
+  --quiet                     suppress progress output
 
 Default layout:
-  .waste/<source path>           degraded copy (original is never touched)
+  .waste/<source path>             degraded copy (original is never touched)
   .waste/<source path>.waste.json  witness (what was removed, enough to restore)
-  .waste/receipts/<id>.json      waste receipt (hashes + metrics + contract result)
-  .waste/restored/<source path>  restore target
+  .waste/receipts/<id>.json        waste receipt (hashes + metrics + contract result)
+  .waste/restored/<source path>    restore target
 `;
 
-const VALUE_FLAGS = new Set(["-o", "--out", "--quality"]);
+const VALUE_FLAGS = new Set([
+  "-o",
+  "--out",
+  "--quality",
+  "--only",
+  "--step",
+  "--symbols",
+  "--bundle",
+  "--original",
+  "--degraded",
+  "--witness",
+]);
 
 function parseArgs(argv) {
   const opts = {};
@@ -49,6 +87,10 @@ function parseArgs(argv) {
       opts.json = true;
     } else if (a === "--quiet") {
       opts.quiet = true;
+    } else if (a === "--list") {
+      opts.list = true;
+    } else if (a === "--show-answers") {
+      opts.showAnswers = true;
     } else if (VALUE_FLAGS.has(a)) {
       const next = argv[++i];
       if (next === undefined) {
@@ -402,6 +444,276 @@ async function runRestore(pos, opts) {
   }
 }
 
+async function runReveal(pos, opts) {
+  const cwd = process.cwd();
+  if (pos.length !== 1) {
+    throw new Error("reveal: pass exactly one degraded rev file");
+  }
+  const arg = pos[0];
+  const abs = path.resolve(cwd, arg);
+  if (!fs.existsSync(abs)) throw new Error(`no such file: ${arg}`);
+  const { witness } = readWitnessNextTo(abs);
+  if (witness.operator !== "rev") {
+    throw new Error(`reveal: only rev witnesses support partial reveal (got ${witness.operator})`);
+  }
+  const degradedBuf = fs.readFileSync(abs);
+  verifyDegradedAgainstWitness(degradedBuf, witness, arg);
+  const degradedText = degradedBuf.toString("utf8");
+
+  if (opts.list) {
+    const steps = groupRevealSteps(witness);
+    for (const s of steps) {
+      const detail =
+        s.kind === "comment"
+          ? `comments (${s.occurrences})`
+          : opts.showAnswers
+            ? `${s.mangled} -> ${s.original} (${s.occurrences} occ.)`
+            : `${s.mangled} (${s.occurrences} occ.)`;
+      console.log(`${String(s.index).padStart(2)}. [${s.kind.padEnd(8)}] ${detail}`);
+    }
+    return;
+  }
+
+  const symbols = opts.symbols
+    ? opts.symbols
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : undefined;
+
+  const res = revealRevision(degradedText, witness, {
+    only: opts.only,
+    step: opts.step,
+    symbols,
+  });
+
+  const legBefore = safeLegibility(degradedText, witness.source ?? arg);
+  const legNow = safeLegibility(res.text, witness.source ?? arg);
+  const summary =
+    `reveal ${witness.source ?? arg}: ${res.revealedEdits}/${res.totalEdits} edits` +
+    ` (${res.revealedSteps}/${res.totalSteps} groups)` +
+    (legBefore && legNow ? `, legibility ${legBefore.score} -> ${legNow.score}` : "");
+
+  if (opts.out) {
+    const dest = path.resolve(cwd, opts.out);
+    ensureDir(path.dirname(dest));
+    fs.writeFileSync(dest, res.text, "utf8");
+    if (!opts.quiet) {
+      console.log(`${summary} -> ${rel(cwd, dest)}`);
+    }
+  } else {
+    process.stdout.write(res.text);
+    if (!opts.quiet) {
+      console.error(`\n# ${summary}`);
+    }
+  }
+}
+
+function findReceiptForWitness(outRootAbs, sourcePath) {
+  const dir = path.join(outRootAbs, "receipts");
+  if (!fs.existsSync(dir)) return null;
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.endsWith(".json")) continue;
+    try {
+      const rec = readJson(path.join(dir, name));
+      if (rec?.source?.path === sourcePath) return rec;
+    } catch {
+      /* ignore malformed */
+    }
+  }
+  return null;
+}
+
+async function runTeach(pos, opts) {
+  const [sub, ...rest] = pos;
+  const cwd = process.cwd();
+  if (!sub || sub === "help") {
+    console.log(USAGE);
+    return;
+  }
+
+  if (sub === "pack") {
+    if (!rest.length) throw new Error("teach pack: no input paths (try: waste teach pack examples/src/)");
+    const outRootAbs = path.resolve(cwd, opts.out ?? ".waste-teach");
+    const files = walkInputs(rest, REV_EXTENSIONS, cwd).filter(
+      (f) => !f.abs.startsWith(outRootAbs + path.sep)
+    );
+    if (!files.length) throw new Error("teach pack: no matching source files");
+    const bundle = packTeachingBundle({
+      files,
+      outRootAbs,
+      cwd,
+      generateHtml: generateClassroomHtml,
+    });
+    if (!opts.quiet) {
+      console.log(`teach pack (${bundle.entries.length} file${bundle.entries.length === 1 ? "" : "s"})`);
+      console.log(`  student bundle -> ${rel(cwd, bundle.studentRoot)}/`);
+      console.log(`  teacher kit    -> ${rel(cwd, bundle.teacherRoot)}/`);
+      if (bundle.htmlPath) {
+        console.log(`  classroom lab  -> ${rel(cwd, bundle.htmlPath)}`);
+      }
+      console.log(`  verify command -> waste verify --out ${rel(cwd, bundle.wasteRoot)}`);
+    }
+    return;
+  }
+
+  if (sub === "check") {
+    if (rest.length !== 1) {
+      throw new Error("teach check: pass exactly one student file");
+    }
+    const studentAbs = path.resolve(cwd, rest[0]);
+    if (!fs.existsSync(studentAbs)) throw new Error(`no such file: ${rest[0]}`);
+    const studentSource = fs.readFileSync(studentAbs, "utf8");
+
+    let originalSource = opts.original ? fs.readFileSync(path.resolve(cwd, opts.original), "utf8") : null;
+    let degradedSource = opts.degraded ? fs.readFileSync(path.resolve(cwd, opts.degraded), "utf8") : null;
+    let witness = opts.witness ? readJson(path.resolve(cwd, opts.witness)) : null;
+
+    if (opts.bundle) {
+      const bundleAbs = path.resolve(cwd, opts.bundle);
+      const manifestPath = path.join(bundleAbs, "teacher", "manifest.json");
+      if (!fs.existsSync(manifestPath)) {
+        throw new Error(`no teacher/manifest.json under bundle ${opts.bundle}`);
+      }
+      const manifest = readJson(manifestPath);
+      const relStudent = rel(path.join(bundleAbs, "student"), studentAbs);
+      const base = path.basename(studentAbs);
+      const entry =
+        manifest.files.find((f) => f.sourcePath === relStudent) ??
+        manifest.files.find((f) => path.basename(f.sourcePath) === base) ??
+        (manifest.files.length === 1 ? manifest.files[0] : null);
+      if (!entry) {
+        throw new Error(`could not match ${rest[0]} against bundle ${opts.bundle}`);
+      }
+      if (!originalSource) {
+        originalSource = fs.readFileSync(path.join(bundleAbs, entry.originalPath), "utf8");
+      }
+      if (!degradedSource) {
+        degradedSource = fs.readFileSync(path.join(bundleAbs, entry.degradedPath), "utf8");
+      }
+      if (!witness) {
+        witness = readJson(path.join(bundleAbs, entry.witnessPath));
+      }
+    }
+
+    const report = analyzeStudentSubmission({
+      studentSource,
+      filename: rest[0],
+      degradedSource,
+      originalSource,
+      witness,
+    });
+
+    if (opts.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      console.log(`check ${rest[0]}`);
+      console.log(`  syntax       : ${report.syntaxOk ? "ok" : `FAIL (${report.syntaxError})`}`);
+      if (report.syntaxOk) {
+        console.log(
+          `  exported API : ${report.apiPreserved ? "preserved" : `CHANGED (missing: ${report.missingExports.join(", ") || "none"})`}`
+        );
+        const leg = report.legibility;
+        const deltaStr =
+          leg.deltaFromDegraded !== null
+            ? ` (${leg.deltaFromDegraded >= 0 ? "+" : ""}${leg.deltaFromDegraded} vs degraded)`
+            : "";
+        const origStr = leg.original !== null ? `, original ${leg.original}` : "";
+        console.log(`  legibility   : ${leg.student}${deltaStr}${origStr}`);
+        if (report.totalWitnessSymbols > 0) {
+          console.log(
+            `  symbols      : ${report.recoveredSymbols}/${report.totalWitnessSymbols} mangled names replaced`
+          );
+        }
+        console.log(
+          `  remaining    : ${report.remainingMangled.length ? report.remainingMangled.join(", ") : "(none)"}`
+        );
+        console.log(`  comments     : ${report.commentsAdded ? "present" : "none"}`);
+      }
+    }
+
+    if (!report.syntaxOk || !report.apiPreserved) {
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (sub === "page") {
+    if (!rest.length) {
+      throw new Error("teach page: pass one or more source or degraded files");
+    }
+    const items = [];
+    for (const arg of rest) {
+      const abs = path.resolve(cwd, arg);
+      if (!fs.existsSync(abs)) throw new Error(`no such file: ${arg}`);
+      const witnessCandidate = abs + ".waste.json";
+      if (fs.existsSync(witnessCandidate)) {
+        const witness = readJson(witnessCandidate);
+        if (witness.operator !== "rev") {
+          throw new Error(`teach page: only rev files are supported (${arg})`);
+        }
+        const degradedBuf = fs.readFileSync(abs);
+        verifyDegradedAgainstWitness(degradedBuf, witness, arg);
+        const degradedText = degradedBuf.toString("utf8");
+        const originalText = restoreRevision(degradedText, witness);
+        const outRootAbs = path.resolve(cwd, witness.outRoot ?? ".waste");
+        const receipt = findReceiptForWitness(outRootAbs, witness.source);
+        items.push({
+          filename: witness.source ?? rel(cwd, abs),
+          degradedText,
+          originalText,
+          witness,
+          receipt,
+          legibilityBefore: safeLegibility(originalText, witness.source ?? arg),
+          legibilityAfter: safeLegibility(degradedText, witness.source ?? arg),
+        });
+      } else {
+        const files = walkInputs([arg], REV_EXTENSIONS, cwd);
+        for (const f of files) {
+          const source = fs.readFileSync(f.abs, "utf8");
+          if (source.includes("\u0000")) continue;
+          const res = revSource(source, f.rel);
+          const inSha = sha256(source);
+          const outSha = sha256(res.text);
+          const witness = {
+            ...res.witness,
+            source: f.rel,
+            sourceSha256: inSha,
+            resultSha256: outSha,
+          };
+          const witnessBuf = serializeJsonBuffer(witness);
+          const id = receiptId("rev", inSha, outSha, sha256(witnessBuf));
+          items.push({
+            filename: f.rel,
+            degradedText: res.text,
+            originalText: source,
+            witness,
+            receipt: {
+              id,
+              source: { path: f.rel, sha256: inSha, bytes: Buffer.byteLength(source) },
+              result: { path: f.rel, sha256: outSha, bytes: Buffer.byteLength(res.text) },
+              witness: { sha256: sha256(witnessBuf), bytes: witnessBuf.length },
+            },
+            legibilityBefore: safeLegibility(source, f.rel),
+            legibilityAfter: safeLegibility(res.text, f.rel),
+          });
+        }
+      }
+    }
+    if (!items.length) throw new Error("teach page: no matching JS/TS files");
+    const html = generateClassroomHtml(items);
+    const dest = path.resolve(cwd, opts.out ?? path.join(".waste", "classroom.html"));
+    ensureDir(path.dirname(dest));
+    fs.writeFileSync(dest, html, "utf8");
+    if (!opts.quiet) {
+      console.log(`teach page (${items.length} file${items.length === 1 ? "" : "s"}) -> ${rel(cwd, dest)}`);
+    }
+    return;
+  }
+
+  throw new Error(`unknown teach subcommand: ${sub} (expected: pack, check, page)`);
+}
+
 async function runVerify(opts) {
   const cwd = process.cwd();
   const outRootAbs = path.resolve(cwd, opts.out ?? ".waste");
@@ -424,7 +736,8 @@ async function runVerify(opts) {
       reasons.push("missing result");
     } else {
       const buf = fs.readFileSync(resultAbs);
-      if (sha256(buf) !== receipt.result.sha256) reasons.push("result hash mismatch");
+      const resultSha = sha256(buf);
+      if (resultSha !== receipt.result.sha256) reasons.push("result hash mismatch");
       if (!fs.existsSync(witnessAbs)) {
         reasons.push("missing witness");
       } else {
@@ -513,6 +826,12 @@ export async function main(argv) {
       break;
     case "restore":
       await runRestore(pos, opts);
+      break;
+    case "reveal":
+      await runReveal(pos, opts);
+      break;
+    case "teach":
+      await runTeach(pos, opts);
       break;
     case "verify":
       await runVerify(opts);
