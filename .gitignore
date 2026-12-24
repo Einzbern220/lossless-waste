@@ -1,0 +1,5 @@
+node_modules/
+.waste/
+*.waste.json
+*.log
+.DS_Store

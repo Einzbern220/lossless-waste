@@ -1,0 +1,30 @@
+{
+  "name": "lossless-waste",
+  "version": "0.1.0",
+  "description": "We never destroy anything. We only waste it.",
+  "type": "module",
+  "bin": {
+    "waste": "bin/waste.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/",
+    "demo": "node examples/demo.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "waste",
+    "degradation",
+    "reversible",
+    "decompiler",
+    "useless",
+    "lossless"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@babel/parser": "^8.1.9",
+    "@babel/traverse": "^8.1.8",
+    "sharp": "^0.35.6"
+  }
+}

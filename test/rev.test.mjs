@@ -1,0 +1,91 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { revSource, restoreRevision } from "../src/rev.mjs";
+import { applyEdits, restoreFromEdits } from "../src/core/edits.mjs";
+
+const SOURCE = `// top comment
+import { createHash } from "node:crypto";
+
+/**
+ * Named export: its name is API, so it must survive.
+ */
+export function verifyPassword(password, salt, digest) {
+  // body comment
+  const material = \`\${salt}:\${password}\`;
+  return createHash("sha256").update(material).digest("hex") === digest;
+}
+
+export default function login(user, password, db) {
+  const { passwordHash, salt } = db.get(user);
+  const record = { user, ok: true, salt };
+  const ok = verifyPassword(password, salt, passwordHash);
+  return ok ? record : { ...record, ok: false };
+}
+`;
+
+test("edits round-trip including zero-length deletions", () => {
+  const input = "hello /* x */ world";
+  const out = applyEdits(input, [
+    { inStart: 6, inEnd: 13, outText: " ", why: "comment" },
+    { inStart: 0, inEnd: 5, outText: "hello!", why: "rename" },
+  ]);
+  assert.equal(out.text, "hello!   world");
+  assert.equal(restoreFromEdits(out.text, out.edits), input);
+});
+
+test("rev is byte-exact reversible", () => {
+  const res = revSource(SOURCE, "login.js");
+  assert.equal(restoreRevision(res.text, res.witness), SOURCE);
+});
+
+test("comments are gone, names are mangled, named export survives", () => {
+  const res = revSource(SOURCE, "login.js");
+  assert.ok(!res.text.includes("top comment"));
+  assert.ok(!res.text.includes("body comment"));
+  assert.ok(res.text.includes("export function verifyPassword"));
+  assert.ok(res.text.includes("sub_"));
+  assert.ok(res.text.includes("arg_"));
+  assert.ok(res.text.includes("v1"));
+  assert.ok(res.text.includes('import { createHash as '));
+  assert.ok(res.text.includes("passwordHash:"), "shorthand key must be kept");
+});
+
+test("transformed module still behaves the same", async () => {
+  const res = revSource(SOURCE, "login.js");
+  const a = await import(`data:text/javascript,${encodeURIComponent(SOURCE)}`);
+  const b = await import(`data:text/javascript,${encodeURIComponent(res.text)}`);
+  const db = {
+    get() {
+      return {
+        salt: "pepper",
+        passwordHash: a.verifyPassword("hunter2", "pepper", "x"),
+      };
+    },
+  };
+  const digest = (await import("node:crypto"))
+    .createHash("sha256")
+    .update("pepper:hunter2")
+    .digest("hex");
+  db.get = () => ({ salt: "pepper", passwordHash: digest });
+  assert.deepEqual(b.default("alice", "hunter2", db), a.default("alice", "hunter2", db));
+  assert.deepEqual(
+    b.default("alice", "wrong", db),
+    a.default("alice", "wrong", db)
+  );
+  assert.equal(
+    b.verifyPassword("hunter2", "pepper", digest),
+    a.verifyPassword("hunter2", "pepper", digest)
+  );
+});
+
+test("witness notes explain skipped renames", () => {
+  const res = revSource(SOURCE, "login.js");
+  assert.ok(res.witness.notes.some((n) => n.includes("named export")));
+});
+
+test("script top-level names are not renamed", () => {
+  const src = "function topLevel(x) { return x + 1; }\nconst y = topLevel(2);\n";
+  const res = revSource(src, "legacy.js");
+  assert.ok(res.text.includes("function topLevel"));
+  assert.equal(restoreRevision(res.text, res.witness), src);
+});
