@@ -62,14 +62,14 @@ receipt.source.sha256  == sha256(restore(degraded, witness))
 - **Not an obfuscator.** Obfuscators aim at protection and aren't reversible. `rev` aims at a look and must be reversible, with receipts and zero security value.
 - **Not a prank.** Inputs are never modified. Restore goes to `.waste/restored/` by default. No zip-bomb payloads.
 - **Not a benchmark.** WasteBench is on the roadmap, waiting for more operators.
-- **Not an April Fools' RFC.** Every spec has an implementation and 14 passing `node --test` cases behind it.
+- **Not an April Fools' RFC.** Every spec has an implementation and 26 passing `node --test` cases behind it.
 
 ## Running it
 
 ```bash
 git clone https://github.com/Einzbern220/lossless-waste
 cd lossless-waste
-npm install                 # Node >= 20
+npm install                 # Node >= 22
 npm test                    # reversibility, semantics, CLI, tamper checks
 npm run demo                # rev -> rot -> verify -> restore
 

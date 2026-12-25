@@ -66,6 +66,20 @@ function isNamedExported(binding) {
   return false;
 }
 
+// TypeScript attaches type annotations (and `?`) to the Identifier node, so
+// node.start..node.end covers more than the name. Replacing that whole range
+// would silently delete the annotation. Rename only the name token; if the raw
+// text doesn't start with the decoded name (e.g. unicode escapes), skip it.
+function nameSpan(text, node) {
+  if (!node.typeAnnotation && !node.optional) {
+    return { start: node.start, end: node.end };
+  }
+  if (typeof node.name === "string" && text.startsWith(node.name, node.start)) {
+    return { start: node.start, end: node.start + node.name.length };
+  }
+  return null;
+}
+
 function replacementFor(p, newName) {
   const node = p.node;
   const parent = p.parentPath;
@@ -252,6 +266,17 @@ export function revSource(source, filename = "input.js") {
       continue;
     }
 
+    const spans = [];
+    for (const occ of occs) {
+      const span = nameSpan(text, occ.node);
+      if (!span) break;
+      spans.push(span);
+    }
+    if (spans.length !== occs.length) {
+      skipped.push({ name: original, reason: "typed identifier with escaped name" });
+      continue;
+    }
+
     const bindingPath = binding.path;
     let newName;
     let kind;
@@ -272,16 +297,18 @@ export function revSource(source, filename = "input.js") {
       kind = "var";
     }
 
-    for (const occ of occs) {
-      const spanKey = `${occ.node.start}:${occ.node.end}`;
+    for (let k = 0; k < occs.length; k++) {
+      const occ = occs[k];
+      const span = spans[k];
+      const spanKey = `${span.start}:${span.end}`;
       if (seenSpans.has(spanKey)) {
         continue;
       }
       seenSpans.add(spanKey);
       const rep = replacementFor(occ.path, newName);
       edits.push({
-        inStart: occ.node.start,
-        inEnd: occ.node.end,
+        inStart: span.start,
+        inEnd: span.end,
         outText: rep.outText,
         why: rep.why,
         kind,

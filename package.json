@@ -11,7 +11,7 @@
     "demo": "node examples/demo.mjs"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "keywords": [
     "waste",

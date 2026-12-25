@@ -118,7 +118,25 @@ export default function inspect(acc: Account, cfg: RetryConfig) {
   const res = revSource(src, "account.ts");
   assert.ok(res.text.includes("class Account"), "class referenced as TS type must survive");
   assert.ok(res.text.includes("const defaults ="), "value referenced by typeof must survive");
+  assert.ok(res.text.includes("arg_1: Account"), "parameter annotation must survive");
+  assert.ok(res.text.includes("arg_2: RetryConfig"), "parameter annotation must survive");
   assert.ok(res.witness.notes.some((n) => n.includes("referenced in TS type")));
+  assert.equal(restoreRevision(res.text, res.witness), src);
+});
+
+test("TS annotations survive renaming of params and typed variables", () => {
+  const src = `type Box<T> = { value: T };
+export default function wrap<T>(value: T, extra?: T): Box<T> {
+  const inner: Box<T> = { value, extra };
+  return inner;
+}
+`;
+  const res = revSource(src, "box.ts");
+  assert.ok(res.text.includes("arg_1: T"));
+  assert.ok(res.text.includes("arg_2?: T"));
+  assert.ok(res.text.includes("const v1: Box<T>"));
+  assert.ok(res.text.includes("): Box<T>"));
+  assert.ok(res.text.includes("{ value: arg_1, extra: arg_2 }"));
   assert.equal(restoreRevision(res.text, res.witness), src);
 });
 

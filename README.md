@@ -18,8 +18,8 @@ For the longer story, see [INTRODUCTION.md](INTRODUCTION.md).
 ```bash
 git clone https://github.com/Einzbern220/lossless-waste
 cd lossless-waste
-npm install          # Node >= 20
-npm test             # 14 node:test cases
+npm install          # Node >= 22
+npm test             # 26 node:test cases
 npm run demo         # rev, rot, verify, restore
 ```
 
@@ -31,12 +31,12 @@ rev  examples/src/login.js
   -> .waste/examples/src/login.js
   legibility 89 -> 11 (heuristic, v0.1)
   renamed 12 bindings (25 edits), removed 4 comments
-  witness 4.5 KiB (source 723 B)
-  receipt f440d5d602f7
+  witness 6.4 KiB (source 723 B)
+  receipt 3fde73261751
 
 $ node bin/waste.mjs verify
 ok   25da9a0754ce examples/assets/plate.jpg (rot)
-ok   f440d5d602f7 examples/src/login.js (rev, legibility 89 -> 11)
+ok   3fde73261751 examples/src/login.js (rev, legibility 89 -> 11)
 2/2 receipts verified
 
 $ node bin/waste.mjs restore .waste/examples/src/login.js
