@@ -115,11 +115,35 @@ rot  examples/assets/plate.jpg
 | `waste rev <paths...>` | Degrade source trees. Output goes to `.waste/<source path>`. |
 | `waste rot <images...>` | One-pass image decay for `.jpg/.jpeg/.png/.webp`. `--quality 1..100`, default 30. |
 | `waste restore <degraded...>` | Restore from the `.waste.json` next to the degraded file. Defaults to `.waste/restored/<source>`. |
+| `waste reveal <degraded>` | Partially reveal a `rev` file by `--only <cats>`, `--step <n>`, `--symbols <names>`, or `--list`. |
+| `waste teach pack <paths...>` | Generate a classroom bundle: `student/` (no spoilers) + `teacher/` (originals, receipts, answer key, `classroom.html`). |
+| `waste teach check <file>` | Statically evaluate a student's refactored file (syntax, exported API, legibility, remaining mangled names). |
+| `waste teach page <paths...>` | Generate a single-file offline interactive Classroom Lab HTML page. |
 | `waste verify [--out ROOT]` | Re-hash everything and replay every restore. |
 | `waste receipts [--json]` | List receipts. |
 | `waste help` / `waste version` | The usual. |
 
-`-o, --out <dir>` changes the output root (default `.waste`), `--quiet` shuts up. If you run an operator again on the same source, the previous receipt moves to `.waste/receipts/archive/` so `verify` doesn't trip over it.
+`-o, --out <dir>` changes the output root (default `.waste`, or `.waste-teach` for `teach pack`), `--quiet` shuts up. If you run an operator again on the same source, the previous receipt moves to `.waste/receipts/archive/` so `verify` doesn't trip over it.
+
+### Teaching workflow
+
+`waste` also doubles as a classroom toolkit for code-reading, refactoring, lexical scope, and AST exercises (details in [spec/teaching.md](spec/teaching.md)):
+
+```bash
+# 1. Stepwise reveal on the command line (great for live lectures)
+node bin/waste.mjs reveal .waste/examples/src/login.js --list
+node bin/waste.mjs reveal .waste/examples/src/login.js --only comments
+node bin/waste.mjs reveal .waste/examples/src/login.js --step 3
+
+# 2. Package an assignment into student/ (clean) + teacher/ (key + interactive HTML)
+node bin/waste.mjs teach pack examples/src/login.js -o .waste-teach
+
+# 3. Statically check a student's refactored submission (never executes code)
+node bin/waste.mjs teach check student-solution.js --bundle .waste-teach
+
+# 4. Generate a standalone offline interactive Classroom Lab page
+node bin/waste.mjs teach page examples/src/login.js -o .waste/classroom.html
+```
 
 ### On disk
 
