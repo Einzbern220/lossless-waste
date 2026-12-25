@@ -7,7 +7,7 @@
     "waste": "bin/waste.mjs"
   },
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test \"test/*.test.mjs\"",
     "demo": "node examples/demo.mjs"
   },
   "engines": {

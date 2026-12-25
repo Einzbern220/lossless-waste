@@ -89,3 +89,44 @@ test("script top-level names are not renamed", () => {
   assert.ok(res.text.includes("function topLevel"));
   assert.equal(restoreRevision(res.text, res.witness), src);
 });
+
+test("multiline block comment preserves ASI semantics and restores byte-exact", async () => {
+  const src = `export default function check() {
+  return /*
+  multiline comment triggers ASI
+  */ 42;
+}
+`;
+  const res = revSource(src, "asi.mjs");
+  assert.equal(restoreRevision(res.text, res.witness), src);
+  const a = await import(`data:text/javascript,${encodeURIComponent(src)}`);
+  const b = await import(`data:text/javascript,${encodeURIComponent(res.text)}`);
+  assert.equal(a.default(), undefined);
+  assert.equal(b.default(), undefined);
+});
+
+test("TS class and value referenced in type annotations are skipped safely", () => {
+  const src = `class Account {
+  id: number = 1;
+}
+const defaults = { retries: 3 };
+type RetryConfig = typeof defaults;
+export default function inspect(acc: Account, cfg: RetryConfig) {
+  return acc.id + cfg.retries;
+}
+`;
+  const res = revSource(src, "account.ts");
+  assert.ok(res.text.includes("class Account"), "class referenced as TS type must survive");
+  assert.ok(res.text.includes("const defaults ="), "value referenced by typeof must survive");
+  assert.ok(res.witness.notes.some((n) => n.includes("referenced in TS type")));
+  assert.equal(restoreRevision(res.text, res.witness), src);
+});
+
+test("restoreFromEdits rejects same-length tampering inside an edit span", () => {
+  const src = `export default function f(alpha) { return alpha + 1; }\n`;
+  const res = revSource(src, "tamper.mjs");
+  assert.ok(res.text.includes("arg_1"));
+  const tampered = res.text.replaceAll("arg_1", "arg_9");
+  assert.throws(() => restoreRevision(tampered, res.witness), /tampered|mismatch/i);
+});
+

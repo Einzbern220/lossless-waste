@@ -57,5 +57,12 @@ test("rot -> verify -> restore end to end", async () => {
   assert.ok(
     fs.readFileSync(path.join(dir, ".waste", "restored", "assets", "a.jpg")).equals(original)
   );
+
+  // Tampering the degraded image must cause restore to refuse
+  fs.writeFileSync(path.join(dir, ".waste", "assets", "a.jpg"), Buffer.from("corrupted"));
+  r = run(dir, "restore", ".waste/assets/a.jpg");
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /does not match witness/i);
+
   fs.rmSync(dir, { recursive: true, force: true });
 });

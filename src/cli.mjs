@@ -32,6 +32,8 @@ Default layout:
   .waste/restored/<source path>  restore target
 `;
 
+const VALUE_FLAGS = new Set(["-o", "--out", "--quality"]);
+
 function parseArgs(argv) {
   const opts = {};
   const pos = [];
@@ -47,14 +49,24 @@ function parseArgs(argv) {
       opts.json = true;
     } else if (a === "--quiet") {
       opts.quiet = true;
-    } else if (a === "-o" || a === "--out") {
-      opts.out = argv[++i];
-    } else if (a.startsWith("--out=")) {
-      opts.out = a.slice("--out=".length);
-    } else if (a.startsWith("--quality=")) {
-      opts.quality = a.slice("--quality=".length);
-    } else if (a === "--quality") {
-      opts.quality = argv[++i];
+    } else if (VALUE_FLAGS.has(a)) {
+      const next = argv[++i];
+      if (next === undefined) {
+        throw new Error(`missing value for ${a}`);
+      }
+      const key = a === "-o" ? "out" : a.slice(2);
+      opts[key] = next;
+    } else if (a.startsWith("--") && a.includes("=")) {
+      const eq = a.indexOf("=");
+      const flag = a.slice(0, eq);
+      if (!VALUE_FLAGS.has(flag)) {
+        throw new Error(`unknown option: ${flag}`);
+      }
+      const val = a.slice(eq + 1);
+      if (val === "") {
+        throw new Error(`missing value for ${flag}`);
+      }
+      opts[flag.slice(2)] = val;
     } else if (a.startsWith("-")) {
       throw new Error(`unknown option: ${a}`);
     } else {
@@ -107,6 +119,10 @@ function supersedeReceipts(receiptsDir, sourcePath, keepId) {
   }
 }
 
+function serializeJsonBuffer(value) {
+  return Buffer.from(JSON.stringify(value, null, 2) + "\n", "utf8");
+}
+
 async function runRev(pos, opts) {
   const cwd = process.cwd();
   if (!pos.length) throw new Error("rev: no input paths (try: waste rev src/)");
@@ -143,6 +159,8 @@ async function runRev(pos, opts) {
     const after = safeLegibility(res.text, f.rel);
     const inSha = sha256(source);
     const outSha = sha256(res.text);
+    const sourceBytes = Buffer.byteLength(source);
+    const resultBytes = Buffer.byteLength(res.text);
 
     const outAbs = path.join(outRootAbs, f.rel);
     ensureDir(path.dirname(outAbs));
@@ -157,13 +175,13 @@ async function runRev(pos, opts) {
       sourceSha256: inSha,
       resultSha256: outSha,
     };
-    writeJson(witnessAbs, witness);
-    const witnessBuf = fs.readFileSync(witnessAbs);
+    const witnessBuf = serializeJsonBuffer(witness);
+    fs.writeFileSync(witnessAbs, witnessBuf);
 
     const base = {
       operator: "rev",
-      source: { path: f.rel, sha256: inSha, bytes: Buffer.byteLength(source) },
-      result: { path: witness.result, sha256: outSha, bytes: Buffer.byteLength(res.text) },
+      source: { path: f.rel, sha256: inSha, bytes: sourceBytes },
+      result: { path: witness.result, sha256: outSha, bytes: resultBytes },
       witness: {
         path: rel(cwd, witnessAbs),
         sha256: sha256(witnessBuf),
@@ -192,6 +210,9 @@ async function runRev(pos, opts) {
       contract: {
         reversible: true,
         restoreVerified: true,
+        netWasteVerified: resultBytes + witnessBuf.length > sourceBytes,
+        legibilityDropped:
+          before !== null && after !== null ? after.score < before.score : null,
         witnessCarries: "only the bytes removed or replaced",
       },
     };
@@ -210,7 +231,7 @@ async function runRev(pos, opts) {
         `  renamed ${res.stats.renamedBindings} bindings (${res.stats.renameOps} edits), removed ${res.stats.commentsRemoved} comments`
       );
       console.log(
-        `  witness ${kb(witnessBuf.length)} (source ${kb(Buffer.byteLength(source))})`
+        `  witness ${kb(witnessBuf.length)} (source ${kb(sourceBytes)})`
       );
       console.log(`  receipt ${id}`);
     }
@@ -223,7 +244,10 @@ async function runRot(pos, opts) {
   const cwd = process.cwd();
   if (!pos.length) throw new Error("rot: no input paths (try: waste rot assets/)");
   const quality = opts.quality === undefined ? 30 : Number(opts.quality);
-  if (!Number.isFinite(quality)) throw new Error("rot: --quality must be a number 1..100");
+  if (!Number.isFinite(quality) || quality < 1 || quality > 100) {
+    throw new Error("rot: --quality must be a number between 1 and 100");
+  }
+  const q = Math.floor(quality);
   const outRootAbs = path.resolve(cwd, opts.out ?? ".waste");
   const files = walkInputs(pos, ROT_EXTENSIONS, cwd).filter(
     (f) => !f.abs.startsWith(outRootAbs + path.sep)
@@ -235,7 +259,7 @@ async function runRot(pos, opts) {
     const buf = fs.readFileSync(f.abs);
     let degraded;
     try {
-      degraded = await rotBuffer(buf, f.rel, { quality });
+      degraded = await rotBuffer(buf, f.rel, { quality: q });
     } catch (e) {
       console.error(`fail ${f.rel}: ${e.message}`);
       failures++;
@@ -253,7 +277,7 @@ async function runRot(pos, opts) {
       operator: "rot",
       encoding: "base64",
       originalBase64: buf.toString("base64"),
-      params: { quality: Math.max(1, Math.min(100, Math.floor(quality))) },
+      params: { quality: q },
       outRoot: rel(cwd, outRootAbs) || ".",
       source: f.rel,
       result: rel(cwd, outAbs),
@@ -265,8 +289,8 @@ async function runRot(pos, opts) {
       failures++;
       continue;
     }
-    writeJson(witnessAbs, witness);
-    const witnessBuf = fs.readFileSync(witnessAbs);
+    const witnessBuf = serializeJsonBuffer(witness);
+    fs.writeFileSync(witnessAbs, witnessBuf);
 
     const base = {
       operator: "rot",
@@ -294,6 +318,7 @@ async function runRot(pos, opts) {
       contract: {
         reversible: true,
         restoreVerified: true,
+        netWasteVerified: degraded.length + witnessBuf.length > buf.length,
         witnessCarries: "the forensic original image",
       },
     };
@@ -326,10 +351,16 @@ function readWitnessNextTo(abs) {
   return { witnessAbs, witness: readJson(witnessAbs) };
 }
 
-function restoreInMemory(resultAbs, witness) {
+function verifyDegradedAgainstWitness(degradedBuf, witness, label) {
+  if (witness.resultSha256 && sha256(degradedBuf) !== witness.resultSha256) {
+    throw new Error(`degraded file does not match witness (${label})`);
+  }
+}
+
+function restoreInMemory(resultAbs, witness, degradedBuf = null) {
+  const buf = degradedBuf ?? fs.readFileSync(resultAbs);
   if (witness.operator === "rev") {
-    const outText = fs.readFileSync(resultAbs, "utf8");
-    return restoreRevision(outText, witness);
+    return restoreRevision(buf.toString("utf8"), witness);
   }
   if (witness.operator === "rot") {
     return restoreRot(witness);
@@ -344,7 +375,9 @@ async function runRestore(pos, opts) {
     const abs = path.resolve(cwd, arg);
     if (!fs.existsSync(abs)) throw new Error(`no such file: ${arg}`);
     const { witness } = readWitnessNextTo(abs);
-    const restored = restoreInMemory(abs, witness);
+    const degradedBuf = fs.readFileSync(abs);
+    verifyDegradedAgainstWitness(degradedBuf, witness, arg);
+    const restored = restoreInMemory(abs, witness, degradedBuf);
     const restoredSha = sha256(restored);
     if (restoredSha !== witness.sourceSha256) {
       throw new Error(`restored bytes do not match witness (${arg})`);
@@ -401,9 +434,12 @@ async function runVerify(opts) {
         if (witness.sourceSha256 !== receipt.source.sha256) {
           reasons.push("witness/receipt source mismatch");
         }
+        if (witness.resultSha256 && witness.resultSha256 !== receipt.result.sha256) {
+          reasons.push("witness/receipt result mismatch");
+        }
         if (!reasons.length) {
           try {
-            const restored = restoreInMemory(resultAbs, witness);
+            const restored = restoreInMemory(resultAbs, witness, buf);
             if (sha256(restored) !== receipt.source.sha256) {
               reasons.push("restore hash mismatch");
             }

@@ -65,15 +65,35 @@ test("a re-run supersedes the old receipt into receipts/archive", () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("restore refuses a tampered degraded file", () => {
+test("restore and verify refuse a tampered degraded file", () => {
   const dir = tempProject();
   fs.writeFileSync(path.join(dir, "a.mjs"), "export default function f(x) { return x; }\n");
   let r = run(dir, "rev", "a.mjs");
   assert.equal(r.status, 0, r.stderr);
   const degradedPath = path.join(dir, ".waste", "a.mjs");
-  fs.appendFileSync(degradedPath, "\n");
+  const originalDegraded = fs.readFileSync(degradedPath, "utf8");
+  // Same-length tamper inside an edit span
+  fs.writeFileSync(degradedPath, originalDegraded.replace("arg_1", "arg_9"));
+
+  r = run(dir, "restore", ".waste/a.mjs");
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /does not match witness/i);
+
   r = run(dir, "verify");
   assert.notEqual(r.status, 0);
   assert.match(r.stdout, /FAIL/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("CLI rejects missing option values and out-of-range quality", () => {
+  const dir = tempProject();
+  let r = run(dir, "rev", "a.mjs", "-o");
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /missing value/i);
+
+  r = run(dir, "rot", "a.jpg", "--quality", "0");
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /1 and 100/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
