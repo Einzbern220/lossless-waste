@@ -137,6 +137,29 @@ export default function renderTag(label) {
   assert.doesNotThrow(() => new Function(scriptBody));
   assert.ok(scriptBody.includes("/\\s+as\\s+/"));
   assert.ok(scriptBody.includes("\\p{ID_Start}"));
+  assert.ok(scriptBody.includes("&quot;") && scriptBody.includes("&#39;"));
+});
+
+test("export * re-exports are counted by the static API check", () => {
+  const withStar = `export * from "./a.js";\nexport default 1;\n`;
+  const anotherStar = `export * from "./b.js";\nexport default 1;\n`;
+  const noStar = `export default 1;\n`;
+
+  const same = analyzeStudentSubmission({
+    studentSource: anotherStar,
+    filename: "x.js",
+    originalSource: withStar,
+  });
+  assert.equal(same.starReexportsMatch, true);
+  assert.equal(same.apiPreserved, true);
+
+  const dropped = analyzeStudentSubmission({
+    studentSource: noStar,
+    filename: "x.js",
+    originalSource: withStar,
+  });
+  assert.equal(dropped.starReexportsMatch, false);
+  assert.equal(dropped.apiPreserved, false);
 });
 
 test("CLI end-to-end: reveal, teach pack, verify teacher bundle, teach check, teach page", () => {
@@ -193,6 +216,63 @@ test("CLI end-to-end: reveal, teach pack, verify teacher bundle, teach check, te
   assert.equal(r.status, 0, r.stderr);
   assert.ok(fs.existsSync(path.join(dir, "demo-lab.html")));
   assert.ok(fs.readFileSync(path.join(dir, "demo-lab.html"), "utf8").includes("Lossless Waste"));
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("teach pack stays verifiable and restorable after the bundle is moved", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waste-move-"));
+  fs.mkdirSync(path.join(dir, "src"));
+  fs.writeFileSync(path.join(dir, "src", "login.js"), loginSample);
+
+  let r = run(dir, "teach", "pack", "src/login.js", "-o", "bundle");
+  assert.equal(r.status, 0, r.stderr);
+  fs.renameSync(path.join(dir, "bundle"), path.join(dir, "moved"));
+
+  r = run(dir, "verify", "--out", "moved/teacher/waste");
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /1\/1 receipts verified/);
+
+  r = run(dir, "restore", "moved/teacher/waste/src/login.js");
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(
+    fs.readFileSync(
+      path.join(dir, "moved", "teacher", "waste", "restored", "src", "login.js"),
+      "utf8"
+    ),
+    loginSample
+  );
+  assert.ok(!fs.existsSync(path.join(dir, "bundle")), "old bundle path must not be recreated");
+
+  const receiptName = fs
+    .readdirSync(path.join(dir, "moved", "teacher", "waste", "receipts"))
+    .find((n) => n.endsWith(".json"));
+  const receiptId = receiptName.slice(0, -".json".length);
+  r = run(dir, "teach", "page", "moved/teacher/waste/src/login.js", "-o", "lab.html");
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(fs.readFileSync(path.join(dir, "lab.html"), "utf8").includes(receiptId));
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("teach pack clears stale receipts when re-packing the same directory", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waste-repack-"));
+  fs.mkdirSync(path.join(dir, "src"));
+  fs.writeFileSync(path.join(dir, "src", "login.js"), loginSample);
+
+  let r = run(dir, "teach", "pack", "src/login.js", "-o", "bundle");
+  assert.equal(r.status, 0, r.stderr);
+  fs.appendFileSync(path.join(dir, "src", "login.js"), "\n// repack tweak\n");
+  r = run(dir, "teach", "pack", "src/login.js", "-o", "bundle");
+  assert.equal(r.status, 0, r.stderr);
+
+  const receiptsDir = path.join(dir, "bundle", "teacher", "waste", "receipts");
+  const receipts = fs.readdirSync(receiptsDir).filter((n) => n.endsWith(".json"));
+  assert.equal(receipts.length, 1);
+
+  r = run(dir, "verify", "--out", "bundle/teacher/waste");
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /1\/1 receipts verified/);
 
   fs.rmSync(dir, { recursive: true, force: true });
 });

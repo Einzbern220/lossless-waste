@@ -217,10 +217,14 @@ export function extractModuleExports(source, filename = "input.js") {
   const ast = parseSource(source, filename);
   const named = new Set();
   let hasDefault = false;
+  let starReexports = 0;
 
   traverse(ast, {
     ExportDefaultDeclaration() {
       hasDefault = true;
+    },
+    ExportAllDeclaration() {
+      starReexports++;
     },
     ExportNamedDeclaration(p) {
       const decl = p.node.declaration;
@@ -257,12 +261,18 @@ export function extractModuleExports(source, filename = "input.js") {
               : spec.exported.value;
           if (expName === "default") hasDefault = true;
           else if (expName) named.add(expName);
+        } else if (spec.type === "ExportNamespaceSpecifier") {
+          const expName =
+            spec.exported.type === "Identifier"
+              ? spec.exported.name
+              : spec.exported.value;
+          if (expName) named.add(expName);
         }
       }
     },
   });
 
-  return { named: [...named].sort(), hasDefault };
+  return { named: [...named].sort(), hasDefault, starReexports };
 }
 
 // Static evaluation of a student's refactored/renamed solution.
@@ -315,6 +325,7 @@ export function analyzeStudentSubmission({
   let missingExports = [];
   let extraExports = [];
   let defaultExportMatch = true;
+  let starReexportsMatch = true;
   const refSource = originalSource ?? degradedSource;
   if (refSource) {
     const expected = extractModuleExports(refSource, filename);
@@ -324,7 +335,9 @@ export function analyzeStudentSubmission({
     missingExports = expected.named.filter((n) => !actualSet.has(n));
     extraExports = actual.named.filter((n) => !expectedSet.has(n));
     defaultExportMatch = expected.hasDefault === actual.hasDefault;
-    apiPreserved = missingExports.length === 0 && defaultExportMatch;
+    starReexportsMatch = expected.starReexports === actual.starReexports;
+    apiPreserved =
+      missingExports.length === 0 && defaultExportMatch && starReexportsMatch;
   }
 
   const totalWitnessSymbols = witnessMangled.size;
@@ -344,6 +357,7 @@ export function analyzeStudentSubmission({
     missingExports,
     extraExports,
     defaultExportMatch,
+    starReexportsMatch,
     legibility: {
       degraded: degradedLeg?.score ?? null,
       student: studentLeg.score,
@@ -443,6 +457,9 @@ export function packTeachingBundle({ files, outRootAbs, cwd, generateHtml }) {
 
   ensureDir(studentRoot);
   ensureDir(originalsRoot);
+  // A pack is built from scratch. Drop receipts from earlier packs so a
+  // re-pack cannot leave stale entries that make `waste verify` fail.
+  fs.rmSync(receiptsDir, { recursive: true, force: true });
   ensureDir(receiptsDir);
 
   const manifestEntries = [];

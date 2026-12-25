@@ -18,6 +18,9 @@ waste reveal .waste/examples/src/login.js --step 3
 
 # 只揭晓指定符号在整个作用域中的所有引用
 waste reveal .waste/examples/src/login.js --symbols sub_51fdb,arg_1
+
+# 不加任何过滤条件 = 全部揭晓（等同于把原件输出到 stdout）
+waste reveal .waste/examples/src/login.js
 ```
 
 可用分类（`--only`）：`comments`、`functions`、`classes`、`imports`、`params`、`vars`、`all`。
@@ -44,6 +47,8 @@ waste teach pack examples/src/login.js -o .waste-teach
     classroom.html            零依赖离线交互式课堂演示页
 ```
 
+整个 bundle 目录可以整体移动或改名：`verify` / `restore` / `teach page` 会从当前文件位置推断输出根目录，重新定位收据与 witness 里记录的文件，不依赖打包时的 cwd。重复执行 `teach pack` 会重建 `teacher/waste/receipts/`，不会留下上一次的旧收据。
+
 ## 3. 静态作业检查：`waste teach check`
 
 ```bash
@@ -56,6 +61,8 @@ waste teach check submission/login.js --bundle .waste-teach --json
 - 对外导出 API 完整性检查（named exports 与 default export 是否与原模块一致）
 - Legibility Index 对比（劣化基线 → 学生重构版 → 教师原版）
 - 剩余反编译风格标识符统计（`sub_*`、`cls_*`、`arg_*`、`v*`）与注释补充情况
+
+已知限制：`export * from` 这种转发导出只比较数量（原文件与学生版本是否都保留了同样数量的 star re-export），不解析目标模块里具体导出了哪些名字；需要精确检查时请改用显式命名导出。
 
 语法错误或破坏对外导出 API 时以非零退出码返回，便于接入课程 CI / 自动评分脚本。
 

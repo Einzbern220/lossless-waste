@@ -393,6 +393,34 @@ function readWitnessNextTo(abs) {
   return { witnessAbs, witness: readJson(witnessAbs) };
 }
 
+// The degraded file always lives at <outRoot>/<witness.source>. Deriving the
+// root from the file itself keeps restore/teach page working after a output
+// root (e.g. a teach bundle) has been moved or renamed.
+function inferOutRoot(degradedAbs, witness, cwd) {
+  if (witness?.source) {
+    const suffix = path.sep + witness.source.split("/").join(path.sep);
+    if (degradedAbs.toLowerCase().endsWith(suffix.toLowerCase())) {
+      return degradedAbs.slice(0, degradedAbs.length - suffix.length);
+    }
+  }
+  return path.resolve(cwd, witness?.outRoot ?? ".waste");
+}
+
+// Receipt paths are stored relative to the cwd at creation time. If the whole
+// output root was moved, resolve the same path relative to the root we are
+// verifying (when that file exists there).
+function resolveReceiptPath(outRootAbs, receipt, storedPath, cwd) {
+  if (!storedPath) return null;
+  if (receipt?.outRoot) {
+    const relPath = path.relative(receipt.outRoot, storedPath);
+    if (relPath && !relPath.startsWith("..") && !path.isAbsolute(relPath)) {
+      const candidate = path.resolve(outRootAbs, relPath);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  return path.resolve(cwd, storedPath);
+}
+
 function verifyDegradedAgainstWitness(degradedBuf, witness, label) {
   if (witness.resultSha256 && sha256(degradedBuf) !== witness.resultSha256) {
     throw new Error(`degraded file does not match witness (${label})`);
@@ -434,7 +462,7 @@ async function runRestore(pos, opts) {
         dest = path.join(outAbs, witness.source);
       }
     } else {
-      dest = path.join(cwd, witness.outRoot ?? ".waste", "restored", witness.source);
+      dest = path.join(inferOutRoot(abs, witness, cwd), "restored", witness.source);
     }
     ensureDir(path.dirname(dest));
     fs.writeFileSync(dest, restored);
@@ -578,10 +606,19 @@ async function runTeach(pos, opts) {
       const manifest = readJson(manifestPath);
       const relStudent = rel(path.join(bundleAbs, "student"), studentAbs);
       const base = path.basename(studentAbs);
-      const entry =
-        manifest.files.find((f) => f.sourcePath === relStudent) ??
-        manifest.files.find((f) => path.basename(f.sourcePath) === base) ??
-        (manifest.files.length === 1 ? manifest.files[0] : null);
+      let entry = manifest.files.find((f) => f.sourcePath === relStudent) ?? null;
+      if (!entry) {
+        const byBase = manifest.files.filter((f) => path.basename(f.sourcePath) === base);
+        if (byBase.length === 1) {
+          entry = byBase[0];
+        } else if (byBase.length > 1) {
+          throw new Error(
+            `ambiguous bundle match for ${rest[0]}: ${byBase.map((f) => f.sourcePath).join(", ")}`
+          );
+        } else if (manifest.files.length === 1) {
+          entry = manifest.files[0];
+        }
+      }
       if (!entry) {
         throw new Error(`could not match ${rest[0]} against bundle ${opts.bundle}`);
       }
@@ -656,7 +693,7 @@ async function runTeach(pos, opts) {
         verifyDegradedAgainstWitness(degradedBuf, witness, arg);
         const degradedText = degradedBuf.toString("utf8");
         const originalText = restoreRevision(degradedText, witness);
-        const outRootAbs = path.resolve(cwd, witness.outRoot ?? ".waste");
+        const outRootAbs = inferOutRoot(abs, witness, cwd);
         const receipt = findReceiptForWitness(outRootAbs, witness.source);
         items.push({
           filename: witness.source ?? rel(cwd, abs),
@@ -729,16 +766,16 @@ async function runVerify(opts) {
   for (const name of names) {
     const receipt = readJson(path.join(dir, name));
     const reasons = [];
-    const resultAbs = path.resolve(cwd, receipt.result.path);
-    const witnessAbs = path.resolve(cwd, receipt.witness.path);
+    const resultAbs = resolveReceiptPath(outRootAbs, receipt, receipt.result.path, cwd);
+    const witnessAbs = resolveReceiptPath(outRootAbs, receipt, receipt.witness.path, cwd);
     let witness = null;
-    if (!fs.existsSync(resultAbs)) {
+    if (!resultAbs || !fs.existsSync(resultAbs)) {
       reasons.push("missing result");
     } else {
       const buf = fs.readFileSync(resultAbs);
       const resultSha = sha256(buf);
       if (resultSha !== receipt.result.sha256) reasons.push("result hash mismatch");
-      if (!fs.existsSync(witnessAbs)) {
+      if (!witnessAbs || !fs.existsSync(witnessAbs)) {
         reasons.push("missing witness");
       } else {
         const wbuf = fs.readFileSync(witnessAbs);
